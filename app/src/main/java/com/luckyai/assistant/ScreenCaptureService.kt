@@ -36,8 +36,7 @@ class ScreenCaptureService : Service() {
         else Notification.Builder(this).setContentTitle("Lucky AI").setContentText("Screen capture").setSmallIcon(android.R.drawable.ic_menu_view).build()
         startForeground(44, notification)
         val resultCode = intent?.getIntExtra("resultCode", 0) ?: 0
-        val resultData = if (Build.VERSION.SDK_INT >= 33) intent?.getParcelableExtra("resultData", Intent::class.java)
-            else @Suppress("DEPRECATION") intent?.getParcelableExtra("resultData")
+        @Suppress("DEPRECATION")\n        val resultData = intent?.getParcelableExtra<Intent>("resultData")
         if (resultData == null) { stopSelf(); return START_NOT_STICKY }
         try {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
