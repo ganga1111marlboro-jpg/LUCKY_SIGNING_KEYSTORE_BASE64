@@ -2,11 +2,16 @@ package com.luckyai.assistant
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.MediaProjectionManager
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.media.projection.MediaProjectionManager as ProjectionManager
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.speech.RecognizerIntent
@@ -31,6 +36,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.Base64
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var root: LinearLayout
@@ -49,6 +55,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val muted = Color.rgb(160, 178, 201)
     private val voiceRequest = 701
     private val exportRequest = 702
+    private val screenRequest = 703
+    private var pendingScreenImage: String? = null
+    private var screenReceiverRegistered = false
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val path = intent?.getStringExtra("path") ?: return
+            try {
+                val bytes = java.io.File(path).readBytes()
+                pendingScreenImage = Base64.getEncoder().encodeToString(bytes)
+                toast("Screen captured. Ab apna sawaal bhejo.")
+            } catch (_: Exception) { toast("Screen image read nahi ho payi. Dobara try karo.") }
+        }
+    }
     private var busy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,6 +80,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         buildUi()
         renderHistory()
         updateStatus()
+        val filter = IntentFilter("com.luckyai.assistant.SCREEN_CAPTURED")
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(screenReceiver, filter)
+        screenReceiverRegistered = true
     }
 
     private fun buildUi() {
@@ -84,6 +107,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         toolsTop.addView(actionButton("SETTINGS") { showSettings() }, weight())
         toolsTop.addView(actionButton("DEVICE") { showDeviceInfo() }, weight())
         toolsTop.addView(actionButton("CLEAR CHAT") { clearMemory() }, weight())
+        toolsTop.addView(actionButton("SCREEN") { requestScreenCapture() }, weight())
         val toolsBottom = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL }
         toolsBottom.addView(actionButton("MEMORY") { editPersonalMemory() }, weight())
         toolsBottom.addView(actionButton("EXPORT") { exportConversation() }, weight())
@@ -358,7 +382,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val failures = mutableListOf<String>()
                 for ((index, provider) in providers.withIndex()) {
                     try {
-                        answer = requestProvider(provider.first, provider.second, provider.third, snapshot, systemPrompt)
+                        answer = requestProvider(provider.first, provider.second, provider.third, snapshot, systemPrompt, screenImage)
                         break
                     } catch (e: Exception) {
                         failures.add("Provider ${index + 1}: ${e.message ?: "request failed"}")
@@ -469,6 +493,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         throw Exception(lastError)
     }
 
+
+    private fun requestScreenCapture() {
+        try {
+            val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            startActivityForResult(manager.createScreenCaptureIntent(), screenRequest)
+        } catch (_: Exception) { toast("Screen capture is not available on this device") }
+    }
+
     private fun startVoiceInput() {
         try {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -483,7 +515,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     @Deprecated("Android compatibility callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == voiceRequest && resultCode == RESULT_OK) {
+        if (requestCode == screenRequest && resultCode == RESULT_OK && data != null) {\n            val service = Intent(this, ScreenCaptureService::class.java).apply {\n                putExtra("resultCode", resultCode)\n                putExtra("resultData", data)\n            }\n            if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)\n            toast("Screen capture started. Screen-sharing permission is active for this capture.")\n        } else if (requestCode == voiceRequest && resultCode == RESULT_OK) {
             val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!spoken.isNullOrBlank()) { input.setText(spoken); input.setSelection(input.text.length) }
         } else if (requestCode == exportRequest && resultCode == RESULT_OK) {
