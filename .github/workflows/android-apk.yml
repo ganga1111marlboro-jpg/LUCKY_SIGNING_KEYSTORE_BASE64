@@ -27,10 +27,26 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Prepare persistent signing key (optional)
-        if: ${{ env.LUCKY_SIGNING_KEYSTORE_BASE64 != '' }}
+      - name: Validate signing configuration
+        shell: bash
         run: |
+          configured=0
+          for value in "$LUCKY_SIGNING_KEYSTORE_BASE64" "$LUCKY_SIGNING_STORE_PASSWORD" "$LUCKY_SIGNING_KEY_ALIAS" "$LUCKY_SIGNING_KEY_PASSWORD"; do
+            if [ -n "$value" ]; then configured=1; fi
+          done
+          if [ "$configured" -eq 0 ]; then
+            echo "No persistent signing secrets configured; a temporary debug signature will be used."
+            exit 0
+          fi
+          for name in LUCKY_SIGNING_KEYSTORE_BASE64 LUCKY_SIGNING_STORE_PASSWORD LUCKY_SIGNING_KEY_ALIAS LUCKY_SIGNING_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Incomplete signing setup: missing GitHub Actions secret $name"
+              exit 1
+            fi
+          done
           printf '%s' "$LUCKY_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/lucky-ai-signing.jks"
+          keytool -list -keystore "$RUNNER_TEMP/lucky-ai-signing.jks" -storepass "$LUCKY_SIGNING_STORE_PASSWORD" -alias "$LUCKY_SIGNING_KEY_ALIAS" >/dev/null
+          echo "Persistent signing keystore and alias validated."
       - name: Build debug APK
         env:
           LUCKY_SIGNING_STORE_FILE: ${{ runner.temp }}/lucky-ai-signing.jks
@@ -41,8 +57,8 @@ jobs:
       - name: Explain signing mode
         if: always()
         run: |
-          if [ -f "$RUNNER_TEMP/lucky-ai-signing.jks" ]; then
-            echo "Stable signing key used." >> "$GITHUB_STEP_SUMMARY"
+          if [ -s "$RUNNER_TEMP/lucky-ai-signing.jks" ] && [ -n "$LUCKY_SIGNING_STORE_PASSWORD" ] && [ -n "$LUCKY_SIGNING_KEY_ALIAS" ] && [ -n "$LUCKY_SIGNING_KEY_PASSWORD" ]; then
+            echo "Persistent signing configuration supplied and keystore validated." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "::warning::No persistent signing secrets configured. This APK uses a temporary debug signature and cannot be guaranteed as an in-place update." 
             echo "Temporary debug signing used; this APK is not guaranteed to update an existing installation." >> "$GITHUB_STEP_SUMMARY"
