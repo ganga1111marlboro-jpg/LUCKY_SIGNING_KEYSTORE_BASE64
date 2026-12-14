@@ -2,7 +2,7 @@ name: Android APK build
 
 on:
   push:
-    branches: ["main", "fix/**"]
+    branches: ["main", "fix/**", "feature/screen-assistant"]
   pull_request:
     branches: ["main"]
   workflow_dispatch:

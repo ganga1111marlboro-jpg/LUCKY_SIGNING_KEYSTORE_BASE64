@@ -2,11 +2,15 @@ package com.luckyai.assistant
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.media.projection.MediaProjectionManager
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.speech.RecognizerIntent
@@ -49,6 +53,26 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val muted = Color.rgb(160, 178, 201)
     private val voiceRequest = 701
     private val exportRequest = 702
+    private val screenRequest = 703
+    private val notificationRequest = 704
+    private var retryingLastMessage = false
+    private var pendingScreenImage: String? = null
+    private var screenReceiverRegistered = false
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val error = intent?.getStringExtra("error")
+            if (!error.isNullOrBlank()) {
+                toast("$error. Dobara SCREEN dabakar try karo.")
+                return
+            }
+            val path = intent?.getStringExtra("path") ?: return
+            try {
+                val bytes = java.io.File(path).readBytes()
+                pendingScreenImage = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                toast("Screen captured. Ab Lucky AI mein lautkar apna sawaal bhejo.")
+            } catch (_: Exception) { toast("Screen image read nahi ho payi. Dobara try karo.") }
+        }
+    }
     private var busy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,6 +85,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         buildUi()
         renderHistory()
         updateStatus()
+        val filter = IntentFilter("com.luckyai.assistant.SCREEN_CAPTURED")
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(screenReceiver, filter)
+        screenReceiverRegistered = true
     }
 
     private fun buildUi() {
@@ -84,11 +112,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         toolsTop.addView(actionButton("SETTINGS") { showSettings() }, weight())
         toolsTop.addView(actionButton("DEVICE") { showDeviceInfo() }, weight())
         toolsTop.addView(actionButton("CLEAR CHAT") { clearMemory() }, weight())
+        toolsTop.addView(actionButton("SCREEN") { requestScreenCapture() }, weight())
         val toolsBottom = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL }
         toolsBottom.addView(actionButton("MEMORY") { editPersonalMemory() }, weight())
         toolsBottom.addView(actionButton("EXPORT") { exportConversation() }, weight())
         toolsBottom.addView(actionButton("SHARE") { shareLatestAnswer() }, weight())
         toolsBottom.addView(actionButton("NOTES") { editNotes() }, weight())
+        toolsBottom.addView(actionButton("CUSTOMIZE") { showCustomization() }, weight())
         tools.addView(toolsTop, match())
         tools.addView(toolsBottom, match())
         root.addView(tools, match())
@@ -250,6 +280,37 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .setNegativeButton("CANCEL", null).show()
     }
 
+    private fun showCustomization() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        val name = EditText(this).apply { hint = "Assistant name"; setSingleLine(true); setText(prefs.getString("assistant_name", "Lucky AI")) }
+        val languages = listOf("Auto", "Hindi", "Hinglish", "English")
+        val details = listOf("Concise", "Balanced", "Detailed")
+        val tones = listOf("Friendly", "Professional", "Direct", "Creative")
+        val language = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, languages); setSelection(languages.indexOf(prefs.getString("reply_language", "Auto")).coerceAtLeast(0)) }
+        val detail = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, details); setSelection(details.indexOf(prefs.getString("reply_detail", "Balanced")).coerceAtLeast(0)) }
+        val tone = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, tones); setSelection(tones.indexOf(prefs.getString("reply_tone", "Friendly")).coerceAtLeast(0)) }
+        val customRules = EditText(this).apply { hint = "Your own instructions (optional)"; minLines = 3; setText(prefs.getString("custom_instructions", "")) }
+        box.addView(TextView(this).apply { text = "ASSISTANT NAME"; setTextColor(accent) }); box.addView(name)
+        box.addView(TextView(this).apply { text = "REPLY LANGUAGE"; setTextColor(accent) }); box.addView(language)
+        box.addView(TextView(this).apply { text = "RESPONSE DETAIL"; setTextColor(accent) }); box.addView(detail)
+        box.addView(TextView(this).apply { text = "PERSONALITY / TONE"; setTextColor(accent) }); box.addView(tone)
+        box.addView(TextView(this).apply { text = "MY CUSTOM INSTRUCTIONS"; setTextColor(accent) }); box.addView(customRules)
+        AlertDialog.Builder(this).setTitle("Customize Lucky AI").setView(box)
+            .setPositiveButton("SAVE") { _, _ ->
+                prefs.edit()
+                    .putString("assistant_name", name.text.toString().trim().ifBlank { "Lucky AI" })
+                    .putString("reply_language", language.selectedItem.toString())
+                    .putString("reply_detail", detail.selectedItem.toString())
+                    .putString("reply_tone", tone.selectedItem.toString())
+                    .putString("custom_instructions", customRules.text.toString().trim().take(2000)).apply()
+                toast("Customization saved")
+            }.setNeutralButton("RESET") { _, _ ->
+                prefs.edit().remove("assistant_name").remove("reply_language").remove("reply_detail")
+                    .remove("reply_tone").remove("custom_instructions").apply()
+                toast("Customization reset")
+            }.setNegativeButton("CANCEL", null).show()
+    }
+
     private fun showDeviceInfo() {
         val manager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
         val memory = ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
@@ -311,9 +372,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (prompt.isEmpty() || busy) return
         input.text.clear()
         (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(input.windowToken, 0)
-        history.put(JSONObject().put("role", "user").put("content", prompt))
-        saveHistory()
-        addMessage("YOU", prompt, true)
+        if (retryingLastMessage) {
+            retryingLastMessage = false
+        } else {
+            history.put(JSONObject().put("role", "user").put("content", prompt))
+            saveHistory()
+            addMessage("YOU", prompt, true)
+        }
         val primaryKey = readApiKey()
         val secondaryKey = readSecondaryApiKey()
         if (primaryKey.isBlank() && secondaryKey.isBlank()) {
@@ -328,22 +393,35 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val secondaryEndpoint = prefs.getString("secondary_endpoint", "").orEmpty()
         val secondaryModel = prefs.getString("secondary_model", "").orEmpty()
         val personalMemory = prefs.getString("personal_memory", "").orEmpty()
+        val screenImage = pendingScreenImage
+        pendingScreenImage = null
         val snapshot = JSONArray()
         val start = (history.length() - 20).coerceAtLeast(0)
         for (i in start until history.length()) snapshot.put(history.optJSONObject(i))
         worker.execute {
             try {
+                val assistantName = prefs.getString("assistant_name", "Lucky AI").orEmpty()
+                val replyLanguage = prefs.getString("reply_language", "Auto").orEmpty()
+                val replyDetail = prefs.getString("reply_detail", "Balanced").orEmpty()
+                val replyTone = prefs.getString("reply_tone", "Friendly").orEmpty()
+                val customInstructions = prefs.getString("custom_instructions", "").orEmpty()
                 val systemPrompt = buildString {
                     append(
-                        """You are Lucky AI, a thoughtful, capable personal AI assistant. Have a natural, warm, human-like conversation rather than sounding like a form, bot, or error manual.
+                        """You are $assistantName, a thoughtful, capable personal AI assistant. Have a natural, warm, human-like conversation rather than sounding like a form, bot, or error manual.
                         |Understand the user's intent and the context of the conversation before answering. Use the recent chat history; do not ask for information the user has already provided.
-                        |LANGUAGE: Reply in the same language and style the user uses. If the user writes Hindi/Hinglish in Roman script, reply in clear, simple Roman Hindi/Hinglish. If they use Devanagari, reply in Hindi. Use English when they use English. Do not switch languages unnecessarily.
-                        |QUALITY: Answer the actual question first. Be clear, useful, specific, and honest. For simple questions, be concise; for complex requests, explain in well-organized steps. Avoid generic filler, repeated points, fake enthusiasm, and unnecessary disclaimers.
+                        |LANGUAGE PREFERENCE: $replyLanguage. Auto means match the user's language and script; Hinglish means clear Roman Hindi/Hinglish.
+                        |RESPONSE DETAIL: $replyDetail. Concise means brief; Balanced means useful detail; Detailed means thorough steps and examples when helpful.
+                        |PERSONALITY: $replyTone.
+                        |QUALITY: Answer the actual question first. Be clear, useful, specific, and honest. Avoid generic filler, repeated points, fake enthusiasm, and unnecessary disclaimers.
                         |CONVERSATION: Remember relevant details from earlier messages in this chat. Ask only one short clarification when an essential detail is missing. If the user is frustrated, acknowledge the exact issue and solve it directly without arguing.
                         |TRUTH: Never invent facts, sources, device access, completed actions, or background work. Clearly distinguish what you know from what you infer. If uncertain, say so and explain what would verify it.
                         |LIMITS: You cannot operate the phone, browse live information, or perform external actions unless a connected tool actually provides that ability. Do not pretend otherwise.
                         |""".trimMargin()
                     )
+                    if (customInstructions.isNotBlank()) {
+                        append("\n\nUser's custom assistant instructions (follow when safe and relevant):\n")
+                        append(customInstructions)
+                    }
                     if (personalMemory.isNotBlank()) {
                         append("\n\nUser-approved personal memory (context only):\n")
                         append(personalMemory.take(4000))
@@ -358,7 +436,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val failures = mutableListOf<String>()
                 for ((index, provider) in providers.withIndex()) {
                     try {
-                        answer = requestProvider(provider.first, provider.second, provider.third, snapshot, systemPrompt)
+                        answer = requestProvider(provider.first, provider.second, provider.third, snapshot, systemPrompt, screenImage)
                         break
                     } catch (e: Exception) {
                         failures.add("Provider ${index + 1}: ${e.message ?: "request failed"}")
@@ -392,10 +470,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
                 runOnUiThread {
                     messages.removeView(thinking)
+                    if (!screenImage.isNullOrBlank()) pendingScreenImage = screenImage
                     addMessage("LUCKY AI", "I couldn't complete that request. $detail", false)
                     lateinit var retryButton: Button
                     retryButton = actionButton("RETRY LAST MESSAGE") {
                         retryButton.isEnabled = false
+                        retryingLastMessage = true
                         input.setText(prompt)
                         input.setSelection(input.text.length)
                         sendMessage()
@@ -410,9 +490,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun requestProvider(endpoint: String, model: String, key: String, snapshot: JSONArray, systemPrompt: String): String {
+    private fun requestProvider(endpoint: String, model: String, key: String, snapshot: JSONArray, systemPrompt: String, screenImage: String? = null): String {
         val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
-        for (i in 0 until snapshot.length()) msgs.put(snapshot.getJSONObject(i))
+        for (i in 0 until snapshot.length()) {
+            val item = snapshot.getJSONObject(i)
+            if (!screenImage.isNullOrBlank() && i == snapshot.length() - 1 && item.optString("role") == "user") {
+                val parts = JSONArray()
+                    .put(JSONObject().put("type", "text").put("text", item.optString("content")))
+                    .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$screenImage")))
+                msgs.put(JSONObject().put("role", "user").put("content", parts))
+            } else {
+                msgs.put(item)
+            }
+        }
         val body = JSONObject().put("model", model).put("messages", msgs).put("temperature", 0.7)
         var lastError = "Unknown provider error"
         for (attempt in 0..2) {
@@ -469,6 +559,30 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         throw Exception(lastError)
     }
 
+
+    private fun requestScreenCapture() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), notificationRequest)
+            return
+        }
+        launchScreenCapturePermission()
+    }
+
+    private fun launchScreenCapturePermission() {
+        try {
+            val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            startActivityForResult(manager.createScreenCaptureIntent(), screenRequest)
+        } catch (_: Exception) { toast("Screen capture is not available on this device") }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == notificationRequest) {
+            if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) launchScreenCapturePermission()
+            else toast("Notification permission is needed to show the one-time Capture now action.")
+        }
+    }
+
     private fun startVoiceInput() {
         try {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -483,7 +597,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     @Deprecated("Android compatibility callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == voiceRequest && resultCode == RESULT_OK) {
+        if (requestCode == screenRequest && resultCode == RESULT_OK && data != null) {
+            val service = Intent(this, ScreenCaptureService::class.java).apply {
+                putExtra("resultCode", resultCode)
+                putExtra("resultData", data)
+            }
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)
+            toast("Permission mil gayi. Jis app ki screen dekhni hai use kholo, phir notification mein Capture now dabao.")
+        } else if (requestCode == voiceRequest && resultCode == RESULT_OK) {
             val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!spoken.isNullOrBlank()) { input.setText(spoken); input.setSelection(input.text.length) }
         } else if (requestCode == exportRequest && resultCode == RESULT_OK) {
@@ -568,6 +689,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onInit(result: Int) { if (result == TextToSpeech.SUCCESS) tts.language = Locale("hi", "IN") }
     override fun onDestroy() {
+        if (screenReceiverRegistered) {
+            try { unregisterReceiver(screenReceiver) } catch (_: Exception) { }
+            screenReceiverRegistered = false
+        }
         worker.shutdownNow()
         if (::tts.isInitialized) { tts.stop(); tts.shutdown() }
         super.onDestroy()
