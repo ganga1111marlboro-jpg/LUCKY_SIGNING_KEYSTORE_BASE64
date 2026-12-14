@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
+import android.media.projection.MediaProjectionManager
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
@@ -34,7 +35,6 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import java.util.Locale
 import java.util.concurrent.Executors
-import java.util.Base64
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var root: LinearLayout
@@ -61,7 +61,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             val path = intent?.getStringExtra("path") ?: return
             try {
                 val bytes = java.io.File(path).readBytes()
-                pendingScreenImage = Base64.getEncoder().encodeToString(bytes)
+                pendingScreenImage = Base64.encodeToString(bytes, Base64.NO_WRAP)
                 toast("Screen captured. Ab apna sawaal bhejo.")
             } catch (_: Exception) { toast("Screen image read nahi ho payi. Dobara try karo.") }
         }
@@ -350,6 +350,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val secondaryEndpoint = prefs.getString("secondary_endpoint", "").orEmpty()
         val secondaryModel = prefs.getString("secondary_model", "").orEmpty()
         val personalMemory = prefs.getString("personal_memory", "").orEmpty()
+        val screenImage = pendingScreenImage
+        pendingScreenImage = null
         val snapshot = JSONArray()
         val start = (history.length() - 20).coerceAtLeast(0)
         for (i in start until history.length()) snapshot.put(history.optJSONObject(i))
@@ -432,9 +434,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun requestProvider(endpoint: String, model: String, key: String, snapshot: JSONArray, systemPrompt: String): String {
+    private fun requestProvider(endpoint: String, model: String, key: String, snapshot: JSONArray, systemPrompt: String, screenImage: String? = null): String {
         val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
-        for (i in 0 until snapshot.length()) msgs.put(snapshot.getJSONObject(i))
+        for (i in 0 until snapshot.length()) {
+            val item = snapshot.getJSONObject(i)
+            if (!screenImage.isNullOrBlank() && i == snapshot.length() - 1 && item.optString("role") == "user") {
+                val parts = JSONArray()
+                    .put(JSONObject().put("type", "text").put("text", item.optString("content")))
+                    .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$screenImage")))
+                msgs.put(JSONObject().put("role", "user").put("content", parts))
+            } else {
+                msgs.put(item)
+            }
+        }
         val body = JSONObject().put("model", model).put("messages", msgs).put("temperature", 0.7)
         var lastError = "Unknown provider error"
         for (attempt in 0..2) {
@@ -513,7 +525,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     @Deprecated("Android compatibility callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == screenRequest && resultCode == RESULT_OK && data != null) {\n            val service = Intent(this, ScreenCaptureService::class.java).apply {\n                putExtra("resultCode", resultCode)\n                putExtra("resultData", data)\n            }\n            if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)\n            toast("Screen capture started. Screen-sharing permission is active for this capture.")\n        } else if (requestCode == voiceRequest && resultCode == RESULT_OK) {
+        if (requestCode == screenRequest && resultCode == RESULT_OK && data != null) {
+            val service = Intent(this, ScreenCaptureService::class.java).apply {
+                putExtra("resultCode", resultCode)
+                putExtra("resultData", data)
+            }
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)
+            toast("Screen capture started. Screen-sharing permission is active for this capture.")
+        } else if (requestCode == voiceRequest && resultCode == RESULT_OK) {
             val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!spoken.isNullOrBlank()) { input.setText(spoken); input.setSelection(input.text.length) }
         } else if (requestCode == exportRequest && resultCode == RESULT_OK) {
@@ -598,6 +617,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onInit(result: Int) { if (result == TextToSpeech.SUCCESS) tts.language = Locale("hi", "IN") }
     override fun onDestroy() {
+        if (screenReceiverRegistered) {
+            try { unregisterReceiver(screenReceiver) } catch (_: Exception) { }
+            screenReceiverRegistered = false
+        }
         worker.shutdownNow()
         if (::tts.isInitialized) { tts.stop(); tts.shutdown() }
         super.onDestroy()
