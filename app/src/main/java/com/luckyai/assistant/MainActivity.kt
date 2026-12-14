@@ -119,6 +119,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         toolsBottom.addView(actionButton("SHARE") { shareLatestAnswer() }, weight())
         toolsBottom.addView(actionButton("NOTES") { editNotes() }, weight())
         toolsBottom.addView(actionButton("CUSTOMIZE") { showCustomization() }, weight())
+        toolsBottom.addView(actionButton("APK BUILDER") { startActivity(Intent(this, AppBuilderActivity::class.java)) }, weight())
         tools.addView(toolsTop, match())
         tools.addView(toolsBottom, match())
         root.addView(tools, match())
