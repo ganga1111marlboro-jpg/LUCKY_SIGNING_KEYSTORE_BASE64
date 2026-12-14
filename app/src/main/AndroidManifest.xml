@@ -9,6 +9,7 @@
         <service android:name=".ScreenCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection"/>
         <activity android:name=".AppBuilderActivity" android:exported="false"/>
         <activity android:name=".BackupRestoreActivity" android:exported="false"/>
+        <activity android:name=".UpgradeCenterActivity" android:exported="false"/>
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
