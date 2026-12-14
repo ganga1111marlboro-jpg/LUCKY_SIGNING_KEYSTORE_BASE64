@@ -296,7 +296,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     writeSecondaryApiKey(secondaryKey.text.toString().trim())
                     updateStatus()
                     toast("AI engine settings saved securely")
-                } catch (e: Exception) { toast("Could not encrypt API key: \${e.message}") }
+                } catch (e: Exception) { toast("Could not encrypt API key: ${e.message}") }
             }.setNegativeButton("CANCEL", null).show()
     }
 
@@ -352,7 +352,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         answer = requestProvider(provider.first, provider.second, provider.third, snapshot, systemPrompt)
                         break
                     } catch (e: Exception) {
-                        failures.add("Provider \${index + 1}: \${e.message ?: "request failed"}")
+                        failures.add("Provider ${index + 1}: ${e.message ?: "request failed"}")
                         if (index == providers.lastIndex) throw Exception(failures.joinToString(" | "))
                     }
                 }
@@ -395,7 +395,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     })
                     busy = false; sendButton.isEnabled = true
                 }
-            } finally { connection?.disconnect() }
+            }
         }
     }
 
@@ -433,7 +433,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     529, 503, 502, 500 -> "Provider temporarily unavailable"
                     else -> "HTTP $code"
                 }
-                lastError = "HTTP $code: $explanation \${providerMessage.take(140)}"
+                lastError = "HTTP $code: $explanation ${providerMessage.take(140)}"
                 val retryable = code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504 || code == 529
                 if (!retryable || attempt == 2) throw Exception(lastError)
             } catch (e: Exception) {
