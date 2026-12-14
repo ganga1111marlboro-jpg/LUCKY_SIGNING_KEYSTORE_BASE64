@@ -13,6 +13,7 @@ import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -36,7 +37,8 @@ class ScreenCaptureService : Service() {
         else Notification.Builder(this).setContentTitle("Lucky AI").setContentText("Screen capture").setSmallIcon(android.R.drawable.ic_menu_view).build()
         startForeground(44, notification)
         val resultCode = intent?.getIntExtra("resultCode", 0) ?: 0
-        @Suppress("DEPRECATION")\n        val resultData = intent?.getParcelableExtra<Intent>("resultData")
+        @Suppress("DEPRECATION")
+        val resultData = intent?.getParcelableExtra<Intent>("resultData")
         if (resultData == null) { stopSelf(); return START_NOT_STICKY }
         try {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
