@@ -334,7 +334,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         worker.execute {
             try {
                 val systemPrompt = buildString {
-                    append("You are Lucky AI, a helpful Hindi and English personal assistant. Be accurate. Clearly state uncertainty. Never claim a tool or action was completed unless it actually was.")
+                    append(
+                        """You are Lucky AI, a thoughtful, capable personal AI assistant. Have a natural, warm, human-like conversation rather than sounding like a form, bot, or error manual.
+                        |Understand the user's intent and the context of the conversation before answering. Use the recent chat history; do not ask for information the user has already provided.
+                        |LANGUAGE: Reply in the same language and style the user uses. If the user writes Hindi/Hinglish in Roman script, reply in clear, simple Roman Hindi/Hinglish. If they use Devanagari, reply in Hindi. Use English when they use English. Do not switch languages unnecessarily.
+                        |QUALITY: Answer the actual question first. Be clear, useful, specific, and honest. For simple questions, be concise; for complex requests, explain in well-organized steps. Avoid generic filler, repeated points, fake enthusiasm, and unnecessary disclaimers.
+                        |CONVERSATION: Remember relevant details from earlier messages in this chat. Ask only one short clarification when an essential detail is missing. If the user is frustrated, acknowledge the exact issue and solve it directly without arguing.
+                        |TRUTH: Never invent facts, sources, device access, completed actions, or background work. Clearly distinguish what you know from what you infer. If uncertain, say so and explain what would verify it.
+                        |LIMITS: You cannot operate the phone, browse live information, or perform external actions unless a connected tool actually provides that ability. Do not pretend otherwise.
+                        |""".trimMargin()
+                    )
                     if (personalMemory.isNotBlank()) {
                         append("\n\nUser-approved personal memory (context only):\n")
                         append(personalMemory.take(4000))
@@ -375,8 +384,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         "AI provider is overloaded or temporarily unavailable. Wait briefly, then retry."
                     raw.contains("HTTP 401", true) ->
                         "API key was rejected. Check that the key belongs to this provider."
+                    raw.contains("credit_balance_exhausted", true) || raw.contains("insufficient_quota", true) || raw.contains("credits are exhausted", true) ->
+                        "Your API account has no credits left. Add credits or connect a different provider. This is not an internet problem."
                     raw.contains("HTTP 429", true) ->
-                        "Provider rate limit or quota reached. Check usage and billing."
+                        "The provider rate limit was reached. Wait and retry, or check your provider usage limits."
                     else -> raw.take(260)
                 }
                 runOnUiThread {
@@ -424,17 +435,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     if (content.isBlank()) throw Exception("Provider returned an empty answer")
                     return content
                 }
-                val providerMessage = try { JSONObject(response).optJSONObject("error")?.optString("message").orEmpty() } catch (_: Exception) { "" }
-                val explanation = when (code) {
-                    401 -> "API key rejected"
-                    403 -> "Provider access or billing denied"
-                    404 -> "Endpoint or model not found"
-                    429 -> "Provider rate limit or quota reached"
-                    529, 503, 502, 500 -> "Provider temporarily unavailable"
+                val providerError = try { JSONObject(response).optJSONObject("error") ?: JSONObject() } catch (_: Exception) { JSONObject() }
+                val providerMessage = providerError.optString("message")
+                val providerCode = providerError.optString("code")
+                val providerType = providerError.optString("type")
+                val quotaExhausted = providerCode == "insufficient_quota" ||
+                    providerCode == "credit_balance_exhausted" || providerType == "insufficient_quota" ||
+                    providerMessage.contains("no credits remaining", true) ||
+                    providerMessage.contains("credit balance", true)
+                val explanation = when {
+                    quotaExhausted -> "API credits are exhausted. This is a billing/credits issue, not an internet problem."
+                    code == 401 -> "API key rejected"
+                    code == 403 -> "Provider access or billing denied"
+                    code == 404 -> "Endpoint or model not found"
+                    code == 429 -> "Provider rate limit reached"
+                    code == 529 || code == 503 || code == 502 || code == 500 -> "Provider temporarily unavailable"
                     else -> "HTTP $code"
                 }
                 lastError = "HTTP $code: $explanation ${providerMessage.take(140)}"
-                val retryable = code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504 || code == 529
+                val retryable = !quotaExhausted && (code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504 || code == 529)
                 if (!retryable || attempt == 2) throw Exception(lastError)
             } catch (e: Exception) {
                 lastError = e.message ?: e.javaClass.simpleName
