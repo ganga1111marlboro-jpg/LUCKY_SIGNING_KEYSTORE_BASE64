@@ -2,9 +2,9 @@ name: Build Lucky AI APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main, feature/screen-assistant, feature/apk-builder-studio ]
+    branches: [ main, feature/screen-assistant, feature/apk-builder-studio, fix/persistent-apk-signing ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, feature/apk-builder-studio ]
 permissions:
   contents: read
 jobs:
@@ -22,8 +22,28 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Prepare persistent signing key (optional)
+        if: ${{ secrets.LUCKY_SIGNING_KEYSTORE_BASE64 != '' }}
+        env:
+          LUCKY_SIGNING_KEYSTORE_BASE64: ${{ secrets.LUCKY_SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$LUCKY_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/lucky-ai-signing.jks"
       - name: Build debug APK
+        env:
+          LUCKY_SIGNING_STORE_FILE: ${{ runner.temp }}/lucky-ai-signing.jks
+          LUCKY_SIGNING_STORE_PASSWORD: ${{ secrets.LUCKY_SIGNING_STORE_PASSWORD }}
+          LUCKY_SIGNING_KEY_ALIAS: ${{ secrets.LUCKY_SIGNING_KEY_ALIAS }}
+          LUCKY_SIGNING_KEY_PASSWORD: ${{ secrets.LUCKY_SIGNING_KEY_PASSWORD }}
         run: gradle --no-daemon :app:assembleDebug
+      - name: Explain signing mode
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/lucky-ai-signing.jks" ]; then
+            echo "Stable signing key used." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::No persistent signing secrets configured. This APK uses a temporary debug signature and cannot be guaranteed as an in-place update." 
+            echo "Temporary debug signing used; this APK is not guaranteed to update an existing installation." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: Lucky-AI-debug-apk
