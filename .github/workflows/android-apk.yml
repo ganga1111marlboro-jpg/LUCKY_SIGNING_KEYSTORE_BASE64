@@ -54,6 +54,18 @@ jobs:
           LUCKY_SIGNING_KEY_ALIAS: ${{ secrets.LUCKY_SIGNING_KEY_ALIAS }}
           LUCKY_SIGNING_KEY_PASSWORD: ${{ secrets.LUCKY_SIGNING_KEY_PASSWORD }}
         run: gradle --no-daemon :app:assembleDebug
+      - name: Verify APK signature and package output
+        shell: bash
+        run: |
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk" || { echo "::error::APK output is missing or empty"; exit 1; }
+          signer_tool="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          if [ -z "$signer_tool" ]; then
+            echo "::error::Android apksigner tool was not found"
+            exit 1
+          fi
+          "$signer_tool" verify --verbose "$apk"
+          echo "APK signature verification passed." >> "$GITHUB_STEP_SUMMARY"
       - name: Explain signing mode
         if: always()
         run: |
