@@ -59,7 +59,7 @@ class AppBuilderActivity : Activity() {
     }
 
     private fun createZip() {
-        val name = projectName.text.toString().trim().ifBlank { "My Android App" }
+        val name = projectName.text.toString().filter { it in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-" }.take(40).trim().ifBlank { "My Android App" }
         val pkg = packageName.text.toString().trim()
         if (!pkg.matches(Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+"))) {
             Toast.makeText(this, "Invalid package. Example: com.example.myapp", Toast.LENGTH_LONG).show()
