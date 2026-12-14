@@ -121,6 +121,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         toolsBottom.addView(actionButton("BACKUP") { startActivity(Intent(this, BackupRestoreActivity::class.java)) }, weight())
         toolsBottom.addView(actionButton("CUSTOMIZE") { showCustomization() }, weight())
         toolsBottom.addView(actionButton("APK BUILDER") { startActivity(Intent(this, AppBuilderActivity::class.java)) }, weight())
+        toolsBottom.addView(actionButton("UPGRADES") { startActivity(Intent(this, UpgradeCenterActivity::class.java)) }, weight())
         tools.addView(toolsTop, match())
         tools.addView(toolsBottom, match())
         root.addView(tools, match())
