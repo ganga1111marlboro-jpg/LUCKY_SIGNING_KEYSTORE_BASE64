@@ -54,6 +54,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val voiceRequest = 701
     private val exportRequest = 702
     private val screenRequest = 703
+    private val notificationRequest = 704
+    private var retryingLastMessage = false
     private var pendingScreenImage: String? = null
     private var screenReceiverRegistered = false
     private val screenReceiver = object : BroadcastReceiver() {
@@ -338,9 +340,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (prompt.isEmpty() || busy) return
         input.text.clear()
         (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(input.windowToken, 0)
-        history.put(JSONObject().put("role", "user").put("content", prompt))
-        saveHistory()
-        addMessage("YOU", prompt, true)
+        if (retryingLastMessage) {
+            retryingLastMessage = false
+        } else {
+            history.put(JSONObject().put("role", "user").put("content", prompt))
+            saveHistory()
+            addMessage("YOU", prompt, true)
+        }
         val primaryKey = readApiKey()
         val secondaryKey = readSecondaryApiKey()
         if (primaryKey.isBlank() && secondaryKey.isBlank()) {
@@ -421,10 +427,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
                 runOnUiThread {
                     messages.removeView(thinking)
+                    if (!screenImage.isNullOrBlank()) pendingScreenImage = screenImage
                     addMessage("LUCKY AI", "I couldn't complete that request. $detail", false)
                     lateinit var retryButton: Button
                     retryButton = actionButton("RETRY LAST MESSAGE") {
                         retryButton.isEnabled = false
+                        retryingLastMessage = true
                         input.setText(prompt)
                         input.setSelection(input.text.length)
                         sendMessage()
@@ -510,10 +518,26 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
 
     private fun requestScreenCapture() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), notificationRequest)
+            return
+        }
+        launchScreenCapturePermission()
+    }
+
+    private fun launchScreenCapturePermission() {
         try {
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             startActivityForResult(manager.createScreenCaptureIntent(), screenRequest)
         } catch (_: Exception) { toast("Screen capture is not available on this device") }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == notificationRequest) {
+            if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) launchScreenCapturePermission()
+            else toast("Notification permission is needed to show the one-time Capture now action.")
+        }
     }
 
     private fun startVoiceInput() {
