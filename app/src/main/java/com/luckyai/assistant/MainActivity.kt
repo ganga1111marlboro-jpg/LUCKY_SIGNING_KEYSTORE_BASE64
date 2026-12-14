@@ -91,6 +91,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         toolsBottom.addView(actionButton("NOTES") { editNotes() }, weight())
         tools.addView(toolsTop, match())
         tools.addView(toolsBottom, match())
+        tools.addView(actionButton("CUSTOMIZE") { showCustomization() }, match())
         root.addView(tools, match())
 
         scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
@@ -250,6 +251,28 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .setNegativeButton("CANCEL", null).show()
     }
 
+    private fun showCustomization() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        val name = EditText(this).apply { hint = "Assistant name"; setSingleLine(true); setText(prefs.getString("assistant_name", "Lucky AI")) }
+        val languages = listOf("Auto", "Hindi", "Hinglish", "English")
+        val details = listOf("Concise", "Balanced", "Detailed")
+        val language = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, languages); setSelection(languages.indexOf(prefs.getString("reply_language", "Auto")).coerceAtLeast(0)) }
+        val detail = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, details); setSelection(details.indexOf(prefs.getString("reply_detail", "Balanced")).coerceAtLeast(0)) }
+        box.addView(TextView(this).apply { text = "ASSISTANT NAME"; setTextColor(accent) }); box.addView(name)
+        box.addView(TextView(this).apply { text = "REPLY LANGUAGE"; setTextColor(accent) }); box.addView(language)
+        box.addView(TextView(this).apply { text = "RESPONSE DETAIL"; setTextColor(accent) }); box.addView(detail)
+        AlertDialog.Builder(this).setTitle("Customize Lucky AI").setView(box)
+            .setPositiveButton("SAVE") { _, _ ->
+                prefs.edit().putString("assistant_name", name.text.toString().trim().ifBlank { "Lucky AI" })
+                    .putString("reply_language", language.selectedItem.toString())
+                    .putString("reply_detail", detail.selectedItem.toString()).apply()
+                toast("Customization saved")
+            }.setNeutralButton("RESET") { _, _ ->
+                prefs.edit().remove("assistant_name").remove("reply_language").remove("reply_detail").apply()
+                toast("Customization reset")
+            }.setNegativeButton("CANCEL", null).show()
+    }
+
     private fun showDeviceInfo() {
         val manager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
         val memory = ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
@@ -333,12 +356,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         for (i in start until history.length()) snapshot.put(history.optJSONObject(i))
         worker.execute {
             try {
+                val assistantName = prefs.getString("assistant_name", "Lucky AI").orEmpty()
+                val replyLanguage = prefs.getString("reply_language", "Auto").orEmpty()
+                val replyDetail = prefs.getString("reply_detail", "Balanced").orEmpty()
                 val systemPrompt = buildString {
                     append(
-                        """You are Lucky AI, a thoughtful, capable personal AI assistant. Have a natural, warm, human-like conversation rather than sounding like a form, bot, or error manual.
+                        """You are $assistantName, a thoughtful, capable personal AI assistant. Have a natural, warm, human-like conversation rather than sounding like a form, bot, or error manual.
                         |Understand the user's intent and the context of the conversation before answering. Use the recent chat history; do not ask for information the user has already provided.
-                        |LANGUAGE: Reply in the same language and style the user uses. If the user writes Hindi/Hinglish in Roman script, reply in clear, simple Roman Hindi/Hinglish. If they use Devanagari, reply in Hindi. Use English when they use English. Do not switch languages unnecessarily.
-                        |QUALITY: Answer the actual question first. Be clear, useful, specific, and honest. For simple questions, be concise; for complex requests, explain in well-organized steps. Avoid generic filler, repeated points, fake enthusiasm, and unnecessary disclaimers.
+                        |LANGUAGE PREFERENCE: $replyLanguage. Auto means match the user's language and script; Hinglish means clear Roman Hindi/Hinglish.
+                        |RESPONSE DETAIL: $replyDetail. Concise means brief; Balanced means useful detail; Detailed means thorough steps and examples when helpful.
+                        |QUALITY: Answer the actual question first. Be clear, useful, specific, and honest. Avoid generic filler, repeated points, fake enthusiasm, and unnecessary disclaimers.
                         |CONVERSATION: Remember relevant details from earlier messages in this chat. Ask only one short clarification when an essential detail is missing. If the user is frustrated, acknowledge the exact issue and solve it directly without arguing.
                         |TRUTH: Never invent facts, sources, device access, completed actions, or background work. Clearly distinguish what you know from what you infer. If uncertain, say so and explain what would verify it.
                         |LIMITS: You cannot operate the phone, browse live information, or perform external actions unless a connected tool actually provides that ability. Do not pretend otherwise.
