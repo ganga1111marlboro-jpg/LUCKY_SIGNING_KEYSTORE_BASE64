@@ -39,3 +39,9 @@ This branch combines the current Android assistant with permission-based one-sho
 The target phone has limited free RAM. Model selection must be based on real-device memory and speed benchmarks, not model-file size alone. Model downloads must be optional and user-approved. Screen capture and vision-provider compatibility require real-device tests. A successful CI build is not proof of runtime stability or installed-app upgrade compatibility.
 
 Do not label planned modules as complete until implemented and tested on a physical Android device.
+
+## Multi-device / PC direction
+- The architecture is being kept platform-neutral so a future responsive PC browser companion can share projects, build history, and user-approved settings with Android.
+- PC browser companion, shared cloud sync, and desktop packaging are planned—not currently shipped.
+- See [Multi-device and PC architecture](docs/MULTI_DEVICE_PC_ARCHITECTURE.md) for API, security, sync, and release gates.
+- Current APK Builder Studio is an Android screen that exports starter-project ZIPs; APK compilation is performed by GitHub Actions after the project is uploaded/authorized.
