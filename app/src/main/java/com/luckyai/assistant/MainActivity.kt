@@ -113,12 +113,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         toolsTop.addView(actionButton("DEVICE") { showDeviceInfo() }, weight())
         toolsTop.addView(actionButton("CLEAR CHAT") { clearMemory() }, weight())
         toolsTop.addView(actionButton("SCREEN") { requestScreenCapture() }, weight())
-        toolsBottom.addView(actionButton("CUSTOMIZE") { showCustomization() }, weight())
         val toolsBottom = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL }
         toolsBottom.addView(actionButton("MEMORY") { editPersonalMemory() }, weight())
         toolsBottom.addView(actionButton("EXPORT") { exportConversation() }, weight())
         toolsBottom.addView(actionButton("SHARE") { shareLatestAnswer() }, weight())
         toolsBottom.addView(actionButton("NOTES") { editNotes() }, weight())
+        toolsBottom.addView(actionButton("CUSTOMIZE") { showCustomization() }, weight())
         tools.addView(toolsTop, match())
         tools.addView(toolsBottom, match())
         root.addView(tools, match())
