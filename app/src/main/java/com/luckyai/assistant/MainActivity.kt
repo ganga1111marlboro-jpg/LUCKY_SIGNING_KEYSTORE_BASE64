@@ -58,11 +58,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var screenReceiverRegistered = false
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            val error = intent?.getStringExtra("error")
+            if (!error.isNullOrBlank()) {
+                toast("$error. Dobara SCREEN dabakar try karo.")
+                return
+            }
             val path = intent?.getStringExtra("path") ?: return
             try {
                 val bytes = java.io.File(path).readBytes()
                 pendingScreenImage = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                toast("Screen captured. Ab apna sawaal bhejo.")
+                toast("Screen captured. Ab Lucky AI mein lautkar apna sawaal bhejo.")
             } catch (_: Exception) { toast("Screen image read nahi ho payi. Dobara try karo.") }
         }
     }
@@ -531,7 +536,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 putExtra("resultData", data)
             }
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)
-            toast("Screen capture started. Screen-sharing permission is active for this capture.")
+            toast("Permission mil gayi. Jis app ki screen dekhni hai use kholo, phir notification mein Capture now dabao.")
         } else if (requestCode == voiceRequest && resultCode == RESULT_OK) {
             val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!spoken.isNullOrBlank()) { input.setText(spoken); input.setSelection(input.text.length) }
