@@ -24,8 +24,11 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -638,97 +641,128 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(90, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
     private fun requestProvider(endpoint: String, model: String, key: String, snapshot: JSONArray, systemPrompt: String, onProgress: (String) -> Unit): String {
-        val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
-        for (i in 0 until snapshot.length()) msgs.put(snapshot.getJSONObject(i))
         val isAnthropic = endpoint.contains("api.anthropic.com", true)
         val providerMessages = JSONArray()
-        for (i in 0 until msgs.length()) {
-            val item = msgs.getJSONObject(i)
+        for (i in 0 until snapshot.length()) {
+            val item = snapshot.getJSONObject(i)
             if (item.optString("role") != "system") providerMessages.put(item)
         }
         val body = if (isAnthropic) {
-            JSONObject().put("model", model).put("max_tokens", 4096).put("system", systemPrompt)
-                .put("messages", providerMessages).put("stream", true)
+            JSONObject().put("model", model).put("max_tokens", 4096)
+                .put("system", systemPrompt).put("messages", providerMessages).put("stream", true)
         } else {
-            JSONObject().put("model", model).put("messages", msgs).put("temperature", 0.7).put("stream", true)
+            val messages = JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
+            for (i in 0 until snapshot.length()) messages.put(snapshot.getJSONObject(i))
+            JSONObject().put("model", model).put("messages", messages)
+                .put("temperature", 0.7).put("stream", true)
         }
         var lastError = "Unknown provider error"
         for (attempt in 0..2) {
-            var connection: HttpURLConnection? = null
             try {
-                val current = URL(endpoint).openConnection() as HttpURLConnection
-                connection = current
-                current.requestMethod = "POST"
-                current.connectTimeout = 20000
-                current.readTimeout = 45000
-                current.doOutput = true
-                current.setRequestProperty("Content-Type", "application/json")
+                val requestBuilder = Request.Builder()
+                    .url(endpoint)
+                    .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("Accept", "text/event-stream, application/json")
                 if (isAnthropic) {
-                    current.setRequestProperty("x-api-key", key)
-                    current.setRequestProperty("anthropic-version", "2023-06-01")
+                    requestBuilder.header("x-api-key", key)
+                        .header("anthropic-version", "2023-06-01")
                 } else {
-                    current.setRequestProperty("Authorization", "Bearer $key")
+                    requestBuilder.header("Authorization", "Bearer $key")
                 }
-                current.setRequestProperty("Accept", "text/event-stream, application/json")
-                current.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-                val code = current.responseCode
-                if (code in 200..299) {
-                    val streamed = StringBuilder()
-                    current.inputStream.bufferedReader().use { reader ->
-                        while (true) {
-                            val line = reader.readLine() ?: break
-                            if (!line.startsWith("data:")) continue
-                            val payload = line.removePrefix("data:").trim()
-                            if (payload == "[DONE]") break
-                            try {
-                                val event = JSONObject(payload)
-                                val delta = if (isAnthropic) {
-                                    if (event.optString("type") == "content_block_delta")
-                                        event.optJSONObject("delta")?.optString("text").orEmpty() else ""
-                                } else {
-                                    event.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content").orEmpty()
+                httpClient.newCall(requestBuilder.build()).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val responseText = response.body?.string().orEmpty()
+                        val providerError = try { JSONObject(responseText).optJSONObject("error") ?: JSONObject() } catch (_: Exception) { JSONObject() }
+                        val providerMessage = providerError.optString("message")
+                        val providerCode = providerError.optString("code")
+                        val providerType = providerError.optString("type")
+                        val quotaExhausted = providerCode == "insufficient_quota" ||
+                            providerCode == "credit_balance_exhausted" || providerType == "insufficient_quota" ||
+                            providerMessage.contains("no credits remaining", true) ||
+                            providerMessage.contains("credit balance", true)
+                        val code = response.code
+                        val explanation = when {
+                            quotaExhausted -> "API credits are exhausted. This is a billing/credits issue, not an internet problem."
+                            code == 401 -> "API key rejected"
+                            code == 403 -> "Provider access or billing denied"
+                            code == 404 -> "Endpoint or model not found"
+                            code == 429 -> "Provider rate limit reached"
+                            code == 529 || code == 503 || code == 502 || code == 500 -> "Provider temporarily unavailable"
+                            else -> "HTTP $code"
+                        }
+                        lastError = "HTTP $code: $explanation ${providerMessage.take(140)}"
+                        val retryable = !quotaExhausted && (code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504 || code == 529)
+                        if (!retryable || attempt == 2) throw Exception(lastError)
+                    } else {
+                        val contentType = response.header("Content-Type").orEmpty()
+                        val responseBody = response.body ?: throw Exception("Provider returned an empty response body")
+                        if (contentType.contains("text/event-stream", true)) {
+                            val streamed = StringBuilder()
+                            responseBody.charStream().buffered().use { reader ->
+                                while (true) {
+                                    val line = reader.readLine() ?: break
+                                    if (!line.startsWith("data:")) continue
+                                    val payload = line.removePrefix("data:").trim()
+                                    if (payload == "[DONE]") break
+                                    try {
+                                        val event = JSONObject(payload)
+                                        val delta = if (isAnthropic) {
+                                            if (event.optString("type") == "content_block_delta")
+                                                event.optJSONObject("delta")?.optString("text").orEmpty() else ""
+                                        } else {
+                                            event.optJSONArray("choices")?.optJSONObject(0)
+                                                ?.optJSONObject("delta")?.optString("content").orEmpty()
+                                        }
+                                        if (delta.isNotEmpty()) {
+                                            streamed.append(delta)
+                                            onProgress(streamed.toString())
+                                        }
+                                    } catch (_: Exception) { }
                                 }
-                                if (delta.isNotEmpty()) {
-                                    streamed.append(delta)
-                                    onProgress(streamed.toString())
+                            }
+                            if (streamed.isNotBlank()) return streamed.toString()
+                            throw Exception("Provider returned no streamed answer.")
+                        } else {
+                            val raw = responseBody.string()
+                            val json = JSONObject(raw)
+                            val answer = if (isAnthropic) {
+                                val blocks = json.optJSONArray("content") ?: JSONArray()
+                                buildString {
+                                    for (i in 0 until blocks.length()) {
+                                        val block = blocks.optJSONObject(i)
+                                        if (block?.optString("type") == "text") append(block.optString("text"))
+                                    }
                                 }
-                            } catch (_: Exception) { }
+                            } else {
+                                json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                                    ?.optString("content").orEmpty()
+                            }
+                            if (answer.isBlank()) throw Exception("Provider returned an empty answer.")
+                            onProgress(answer)
+                            return answer
                         }
                     }
-                    if (streamed.isBlank()) throw Exception("Provider returned no streamed answer. Check that the endpoint supports streaming.")
-                    return streamed.toString()
                 }
-                val response = current.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                val providerError = try { JSONObject(response).optJSONObject("error") ?: JSONObject() } catch (_: Exception) { JSONObject() }
-                val providerMessage = providerError.optString("message")
-                val providerCode = providerError.optString("code")
-                val providerType = providerError.optString("type")
-                val quotaExhausted = providerCode == "insufficient_quota" ||
-                    providerCode == "credit_balance_exhausted" || providerType == "insufficient_quota" ||
-                    providerMessage.contains("no credits remaining", true) ||
-                    providerMessage.contains("credit balance", true)
-                val explanation = when {
-                    quotaExhausted -> "API credits are exhausted. This is a billing/credits issue, not an internet problem."
-                    code == 401 -> "API key rejected"
-                    code == 403 -> "Provider access or billing denied"
-                    code == 404 -> "Endpoint or model not found"
-                    code == 429 -> "Provider rate limit reached"
-                    code == 529 || code == 503 || code == 502 || code == 500 -> "Provider temporarily unavailable"
-                    else -> "HTTP $code"
-                }
-                lastError = "HTTP $code: $explanation ${providerMessage.take(140)}"
-                val retryable = !quotaExhausted && (code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504 || code == 529)
-                if (!retryable || attempt == 2) throw Exception(lastError)
             } catch (e: Exception) {
                 lastError = e.message ?: e.javaClass.simpleName
                 val retryable = lastError.contains("HTTP 408") || lastError.contains("HTTP 429") ||
                     lastError.contains("HTTP 500") || lastError.contains("HTTP 502") ||
                     lastError.contains("HTTP 503") || lastError.contains("HTTP 504") ||
                     lastError.contains("HTTP 529") || lastError.contains("timed out", true) ||
-                    lastError.contains("UnknownHost", true)
+                    lastError.contains("UnknownHost", true) ||
+                    lastError.contains("connection", true)
                 if (!retryable || attempt == 2) throw Exception(lastError)
-            } finally { connection?.disconnect() }
+            }
             Thread.sleep(1200L * (attempt + 1))
         }
         throw Exception(lastError)
