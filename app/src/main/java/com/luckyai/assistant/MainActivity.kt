@@ -621,7 +621,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun requestProvider(endpoint: String, model: String, key: String, snapshot: JSONArray, systemPrompt: String, onProgress: (String) -> Unit): String {
         val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
         for (i in 0 until snapshot.length()) msgs.put(snapshot.getJSONObject(i))
-        val body = JSONObject().put("model", model).put("messages", msgs).put("temperature", 0.7).put("stream", true)
+        val isAnthropic = endpoint.contains("api.anthropic.com", true)
+        val providerMessages = JSONArray()
+        for (i in 0 until msgs.length()) {
+            val item = msgs.getJSONObject(i)
+            if (item.optString("role") != "system") providerMessages.put(item)
+        }
+        val body = if (isAnthropic) {
+            JSONObject().put("model", model).put("max_tokens", 4096).put("system", systemPrompt)
+                .put("messages", providerMessages).put("stream", true)
+        } else {
+            JSONObject().put("model", model).put("messages", msgs).put("temperature", 0.7).put("stream", true)
+        }
         var lastError = "Unknown provider error"
         for (attempt in 0..2) {
             var connection: HttpURLConnection? = null
@@ -633,8 +644,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 current.readTimeout = 45000
                 current.doOutput = true
                 current.setRequestProperty("Content-Type", "application/json")
-                current.setRequestProperty("Authorization", "Bearer $key")
-                current.setRequestProperty("Accept", "application/json")
+                if (isAnthropic) {
+                    current.setRequestProperty("x-api-key", key)
+                    current.setRequestProperty("anthropic-version", "2023-06-01")
+                } else {
+                    current.setRequestProperty("Authorization", "Bearer $key")
+                }
+                current.setRequestProperty("Accept", "text/event-stream, application/json")
                 current.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
                 val code = current.responseCode
                 if (code in 200..299) {
@@ -646,8 +662,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             val payload = line.removePrefix("data:").trim()
                             if (payload == "[DONE]") break
                             try {
-                                val delta = JSONObject(payload).optJSONArray("choices")?.optJSONObject(0)
-                                    ?.optJSONObject("delta")?.optString("content").orEmpty()
+                                val event = JSONObject(payload)
+                                val delta = if (isAnthropic) {
+                                    if (event.optString("type") == "content_block_delta")
+                                        event.optJSONObject("delta")?.optString("text").orEmpty() else ""
+                                } else {
+                                    event.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content").orEmpty()
+                                }
                                 if (delta.isNotEmpty()) {
                                     streamed.append(delta)
                                     onProgress(streamed.toString())
