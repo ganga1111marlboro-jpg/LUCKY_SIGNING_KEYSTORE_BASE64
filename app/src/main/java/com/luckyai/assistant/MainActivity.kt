@@ -564,7 +564,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val failures = mutableListOf<String>()
                 for ((index, provider) in providers.withIndex()) {
                     try {
-                        answer = requestProvider(provider.first, provider.second, provider.third, snapshot, systemPrompt)
+                        answer = requestProvider(provider.first, provider.second, provider.third, snapshot, systemPrompt) { partial ->
+                            runOnUiThread { thinking.text = "LUCKY AI  •  " + partial.takeLast(180) }
+                        }
                         break
                     } catch (e: Exception) {
                         failures.add("Provider ${index + 1}: ${e.message ?: "request failed"}")
@@ -616,10 +618,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun requestProvider(endpoint: String, model: String, key: String, snapshot: JSONArray, systemPrompt: String): String {
+    private fun requestProvider(endpoint: String, model: String, key: String, snapshot: JSONArray, systemPrompt: String, onProgress: (String) -> Unit): String {
         val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
         for (i in 0 until snapshot.length()) msgs.put(snapshot.getJSONObject(i))
-        val body = JSONObject().put("model", model).put("messages", msgs).put("temperature", 0.7)
+        val body = JSONObject().put("model", model).put("messages", msgs).put("temperature", 0.7).put("stream", true)
         var lastError = "Unknown provider error"
         for (attempt in 0..2) {
             var connection: HttpURLConnection? = null
@@ -635,12 +637,28 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 current.setRequestProperty("Accept", "application/json")
                 current.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
                 val code = current.responseCode
-                val response = (if (code in 200..299) current.inputStream else current.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
                 if (code in 200..299) {
-                    val content = JSONObject(response).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
-                    if (content.isBlank()) throw Exception("Provider returned an empty answer")
-                    return content
+                    val streamed = StringBuilder()
+                    current.inputStream.bufferedReader().use { reader ->
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (!line.startsWith("data:")) continue
+                            val payload = line.removePrefix("data:").trim()
+                            if (payload == "[DONE]") break
+                            try {
+                                val delta = JSONObject(payload).optJSONArray("choices")?.optJSONObject(0)
+                                    ?.optJSONObject("delta")?.optString("content").orEmpty()
+                                if (delta.isNotEmpty()) {
+                                    streamed.append(delta)
+                                    onProgress(streamed.toString())
+                                }
+                            } catch (_: Exception) { }
+                        }
+                    }
+                    if (streamed.isBlank()) throw Exception("Provider returned no streamed answer. Check that the endpoint supports streaming.")
+                    return streamed.toString()
                 }
+                val response = current.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
                 val providerError = try { JSONObject(response).optJSONObject("error") ?: JSONObject() } catch (_: Exception) { JSONObject() }
                 val providerMessage = providerError.optString("message")
                 val providerCode = providerError.optString("code")
