@@ -270,10 +270,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val endpoint = field("Primary HTTPS API endpoint", prefs.getString("endpoint", "https://api.openai.com/v1/chat/completions").orEmpty())
         val model = field("Primary model ID", prefs.getString("model", "gpt-4o-mini").orEmpty())
         val key = field("Primary provider API key", readApiKey(), true)
+        val geminiPreset = TextView(this).apply {
+            text = "USE GEMINI (Google AI Studio)"
+            textSize = 13f
+            setTextColor(accent)
+            setPadding(0, dp(10), 0, dp(10))
+            setOnClickListener {
+                endpoint.setText("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+                model.setText("gemini-2.5-flash")
+                toast("Gemini preset selected. Paste your Google AI Studio API key below, then SAVE.")
+            }
+        }
         val secondaryEndpoint = field("Fallback HTTPS API endpoint (optional)", prefs.getString("secondary_endpoint", "").orEmpty())
         val secondaryModel = field("Fallback model ID (optional)", prefs.getString("secondary_model", "").orEmpty())
         val secondaryKey = field("Fallback provider API key (optional)", readSecondaryApiKey(), true)
         box.addView(TextView(this).apply { text = "PRIMARY AI PROVIDER"; setTextColor(accent); textSize = 12f })
+        box.addView(geminiPreset)
         box.addView(endpoint); box.addView(model); box.addView(key)
         box.addView(TextView(this).apply { text = "AUTOMATIC FALLBACK PROVIDER"; setTextColor(accent); textSize = 12f; setPadding(0, dp(12), 0, 0) })
         box.addView(secondaryEndpoint); box.addView(secondaryModel); box.addView(secondaryKey)
@@ -473,7 +485,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         try {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
                 putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Lucky AI")
             }
             startActivityForResult(intent, voiceRequest)
