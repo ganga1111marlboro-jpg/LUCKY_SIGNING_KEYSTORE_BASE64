@@ -32,6 +32,10 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.zip.ZipInputStream
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.text.PDFTextStripper
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var root: LinearLayout
@@ -273,25 +277,78 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             } ?: "Selected file"
         } catch (_: Exception) { "Selected file" }
+        val lower = name.lowercase(Locale.ROOT)
         val mime = contentResolver.getType(uri) ?: "unknown type"
-        val isText = mime.startsWith("text/") || name.endsWith(".txt", true) || name.endsWith(".md", true) || name.endsWith(".csv", true)
-        if (isText) {
-            try {
-                val content = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText().take(20000) }.orEmpty()
-                if (content.isBlank()) addMessage("LUCKY AI", "The selected text file is empty or unreadable.", false)
-                else {
-                    input.setText("Please read this attached file ($name) and help me with it:\n\n$content")
-                    input.setSelection(input.text.length)
-                    toast("Text file loaded into the message. Press Send.")
+        try {
+            val extracted = when {
+                lower.endsWith(".pdf") || mime == "application/pdf" -> {
+                    PDFBoxResourceLoader.init(applicationContext)
+                    contentResolver.openInputStream(uri)?.use { stream ->
+                        PDDocument.load(stream).use { doc -> PDFTextStripper().getText(doc).take(30000) }
+                    }.orEmpty()
                 }
-            } catch (_: Exception) { toast("Could not read this text file") }
-        } else {
-            val note = "File selected: $name ($mime). This build can identify the file, but does not yet read PDF, Word, Excel, image or video contents."
-            history.put(JSONObject().put("role", "user").put("content", note))
-            saveHistory()
-            addMessage("YOU", note, true)
-            toast("File selected. Content analysis for this format is not available yet.")
+                lower.endsWith(".docx") || mime.contains("wordprocessingml") ->
+                    extractOfficeText(uri, setOf("word/document.xml"), false)
+                lower.endsWith(".xlsx") || mime.contains("spreadsheetml") ->
+                    extractOfficeText(uri, setOf("xl/sharedStrings.xml", "xl/worksheets/sheet1.xml"), true)
+                mime.startsWith("text/") || lower.endsWith(".txt") || lower.endsWith(".md") || lower.endsWith(".csv") -> {
+                    contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText().take(30000) }.orEmpty()
+                }
+                else -> ""
+            }
+            if (extracted.isBlank()) {
+                toast("Could not extract readable text from this file. It may be scanned, encrypted, or unsupported.")
+                return
+            }
+            input.setText("Please read this attached file ($name) and help me with it:\n\n" + extracted.take(30000))
+            input.setSelection(input.text.length)
+            toast("File text loaded. Press Send to ask Lucky AI.")
+        } catch (e: Exception) {
+            toast("File reading failed: " + (e.message ?: "unknown error").take(160))
         }
+    }
+
+    private fun extractOfficeText(uri: android.net.Uri, wanted: Set<String>, spreadsheet: Boolean): String {
+        val entries = mutableMapOf<String, String>()
+        contentResolver.openInputStream(uri)?.use { raw ->
+            ZipInputStream(raw).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    if (entry.name in wanted) {
+                        val out = StringBuilder()
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val count = zip.read(buffer)
+                            if (count <= 0) break
+                            out.append(String(buffer, 0, count, Charsets.UTF_8))
+                            if (out.length > 2_000_000) break
+                        }
+                        entries[entry.name] = out.toString()
+                    }
+                    zip.closeEntry()
+                    entry = zip.nextEntry
+                }
+            }
+        }
+        if (!spreadsheet) {
+            val xml = entries["word/document.xml"].orEmpty()
+            return Regex("<w:t[^>]*>(.*?)</w:t>", setOf(RegexOption.DOT_MATCHES_ALL))
+                .findAll(xml).joinToString(" ") { android.text.Html.fromHtml(it.groupValues[1], android.text.Html.FROM_HTML_MODE_LEGACY).toString() }
+                .take(30000)
+        }
+        val shared = Regex("<si[^>]*>(.*?)</si>", setOf(RegexOption.DOT_MATCHES_ALL))
+            .findAll(entries["xl/sharedStrings.xml"].orEmpty())
+            .map { match -> Regex("<t[^>]*>(.*?)</t>", setOf(RegexOption.DOT_MATCHES_ALL)).findAll(match.groupValues[1]).joinToString("") { it.groupValues[1] } }
+            .toList()
+        val sheet = entries["xl/worksheets/sheet1.xml"].orEmpty()
+        return Regex("<row[^>]*>(.*?)</row>", setOf(RegexOption.DOT_MATCHES_ALL))
+            .findAll(sheet).joinToString("\n") { row ->
+                Regex("<c[^>]*>(.*?)</c>", setOf(RegexOption.DOT_MATCHES_ALL)).findAll(row.groupValues[1]).joinToString(" | ") { cell ->
+                    val body = cell.groupValues[1]
+                    val value = Regex("<v[^>]*>(.*?)</v>", setOf(RegexOption.DOT_MATCHES_ALL)).find(body)?.groupValues?.get(1).orEmpty()
+                    if (cell.value.contains("t=\"s\"")) shared.getOrNull(value.toIntOrNull() ?: -1).orEmpty() else value
+                }
+            }.take(30000)
     }
 
     private fun editPersonalMemory() {
