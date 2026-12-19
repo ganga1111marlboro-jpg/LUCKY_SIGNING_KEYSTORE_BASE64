@@ -50,6 +50,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val muted = Color.rgb(105, 119, 111)
     private val voiceRequest = 701
     private val exportRequest = 702
+    private val attachmentRequest = 703
     private var busy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -147,7 +148,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
         composer.addView(input, LinearLayout.LayoutParams(0, dp(48), 1f))
-        composer.addView(actionButton("📎") { showQuickActions() }.apply {
+        composer.addView(actionButton("📎") { chooseAttachment() }.apply {
             textSize = 18f; setTextColor(Color.rgb(95, 107, 101))
             background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
         }, LinearLayout.LayoutParams(dp(40), dp(44)))
@@ -166,15 +167,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun showQuickActions() {
-        val options = arrayOf("Device information", "Personal memory", "Export chat", "Share latest answer", "My notes", "Clear chat")
+        val options = arrayOf("Search chat", "Attach a file", "Device information", "Personal memory", "Export chat", "Share latest answer", "My notes", "Clear chat")
         AlertDialog.Builder(this).setTitle("Lucky AI tools").setItems(options) { _, which ->
             when (which) {
-                0 -> showDeviceInfo()
-                1 -> editPersonalMemory()
-                2 -> exportConversation()
-                3 -> shareLatestAnswer()
-                4 -> editNotes()
-                5 -> clearMemory()
+                0 -> searchChat()
+                1 -> chooseAttachment()
+                2 -> showDeviceInfo()
+                3 -> editPersonalMemory()
+                4 -> exportConversation()
+                5 -> shareLatestAnswer()
+                6 -> editNotes()
+                7 -> clearMemory()
             }
         }.show()
     }
@@ -236,6 +239,59 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         })
         messages.addView(wrap, match())
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun searchChat() {
+        val query = EditText(this).apply { hint = "Search messages…"; setSingleLine(true) }
+        AlertDialog.Builder(this).setTitle("Search chat").setView(query)
+            .setPositiveButton("SEARCH") { _, _ ->
+                val term = query.text.toString().trim()
+                if (term.isBlank()) return@setPositiveButton
+                val matches = mutableListOf<String>()
+                for (i in 0 until history.length()) {
+                    val item = history.optJSONObject(i) ?: continue
+                    val body = item.optString("content")
+                    if (body.contains(term, true)) matches.add("${if (item.optString("role") == "user") "You" else "Lucky AI"}: $body")
+                }
+                AlertDialog.Builder(this).setTitle("Search results (${matches.size})")
+                    .setItems(matches.toTypedArray(), null).setPositiveButton("OK", null).show()
+            }.setNegativeButton("CANCEL", null).show()
+    }
+
+    private fun chooseAttachment() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        try { startActivityForResult(intent, attachmentRequest) }
+        catch (_: Exception) { toast("File picker is unavailable") }
+    }
+
+    private fun handleAttachment(uri: android.net.Uri) {
+        val name = try {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            } ?: "Selected file"
+        } catch (_: Exception) { "Selected file" }
+        val mime = contentResolver.getType(uri) ?: "unknown type"
+        val isText = mime.startsWith("text/") || name.endsWith(".txt", true) || name.endsWith(".md", true) || name.endsWith(".csv", true)
+        if (isText) {
+            try {
+                val content = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText().take(20000) }.orEmpty()
+                if (content.isBlank()) addMessage("LUCKY AI", "The selected text file is empty or unreadable.", false)
+                else {
+                    input.setText("Please read this attached file ($name) and help me with it:\n\n$content")
+                    input.setSelection(input.text.length)
+                    toast("Text file loaded into the message. Press Send.")
+                }
+            } catch (_: Exception) { toast("Could not read this text file") }
+        } else {
+            val note = "File selected: $name ($mime). This build can identify the file, but does not yet read PDF, Word, Excel, image or video contents."
+            history.put(JSONObject().put("role", "user").put("content", note))
+            saveHistory()
+            addMessage("YOU", note, true)
+            toast("File selected. Content analysis for this format is not available yet.")
+        }
     }
 
     private fun editPersonalMemory() {
@@ -580,6 +636,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (requestCode == voiceRequest && resultCode == RESULT_OK) {
             val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!spoken.isNullOrBlank()) { input.setText(spoken); input.setSelection(input.text.length) }
+        } else if (requestCode == attachmentRequest && resultCode == RESULT_OK) {
+            data?.data?.let { handleAttachment(it) }
         } else if (requestCode == exportRequest && resultCode == RESULT_OK) {
             val uri = data?.data
             if (uri != null) {
