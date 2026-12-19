@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Environment
@@ -66,62 +67,93 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun buildUi() {
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(10))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
             setBackgroundColor(navy)
         }
-        val header = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
-        header.addView(TextView(this).apply {
-            text = "LUCKY AI"; textSize = 29f; letterSpacing = .12f; gravity = Gravity.CENTER
-            setTextColor(accent); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(17), dp(18), dp(15))
+            background = rounded(intArrayOf(Color.rgb(20, 43, 72), Color.rgb(12, 24, 44)), dp(22))
+            elevation = dp(5).toFloat()
+        }
+        hero.addView(TextView(this).apply {
+            text = "✦  LUCKY AI"; textSize = 27f; letterSpacing = .14f
+            gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+            typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
+        })
+        hero.addView(TextView(this).apply {
+            text = "YOUR PERSONAL AI COMPANION"; textSize = 9f; letterSpacing = .2f
+            gravity = Gravity.CENTER; setTextColor(accent); setPadding(0, dp(4), 0, dp(9))
         })
         status = TextView(this).apply {
-            textSize = 11f; gravity = Gravity.CENTER; setTextColor(muted); setPadding(0, dp(5), 0, dp(12))
+            textSize = 10f; gravity = Gravity.CENTER; setTextColor(Color.rgb(205, 220, 238))
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            background = rounded(intArrayOf(Color.rgb(25, 48, 73)), dp(30))
         }
-        header.addView(status)
-        root.addView(header, match())
-        val tools = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val toolsTop = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL }
-        toolsTop.addView(actionButton("SETTINGS") { showSettings() }, weight())
-        toolsTop.addView(actionButton("DEVICE") { showDeviceInfo() }, weight())
-        toolsTop.addView(actionButton("CLEAR CHAT") { clearMemory() }, weight())
-        val toolsBottom = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL }
-        toolsBottom.addView(actionButton("MEMORY") { editPersonalMemory() }, weight())
-        toolsBottom.addView(actionButton("EXPORT") { exportConversation() }, weight())
-        toolsBottom.addView(actionButton("SHARE") { shareLatestAnswer() }, weight())
-        toolsBottom.addView(actionButton("NOTES") { editNotes() }, weight())
-        tools.addView(toolsTop, match())
-        tools.addView(toolsBottom, match())
-        root.addView(tools, match())
+        hero.addView(status)
+        root.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
-        scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
-        messages = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(14), 0, dp(14)) }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(5), dp(5), dp(5), dp(5))
+            background = rounded(intArrayOf(Color.rgb(11, 22, 39), Color.rgb(13, 27, 46)), dp(18))
+        }
+        val top = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL }
+        top.addView(actionButton("⚙ Settings") { showSettings() }, weight())
+        top.addView(actionButton("▣ Device") { showDeviceInfo() }, weight())
+        top.addView(actionButton("⌫ Clear") { clearMemory() }, weight())
+        val bottom = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL }
+        bottom.addView(actionButton("✧ Memory") { editPersonalMemory() }, weight())
+        bottom.addView(actionButton("⇩ Export") { exportConversation() }, weight())
+        bottom.addView(actionButton("➤ Share") { shareLatestAnswer() }, weight())
+        bottom.addView(actionButton("▤ Notes") { editNotes() }, weight())
+        panel.addView(top, match()); panel.addView(bottom, match())
+        root.addView(panel, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+        scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false; isVerticalScrollBarEnabled = false }
+        messages = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(2), dp(8), dp(2), dp(14)) }
         scroll.addView(messages)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val composer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, 0)
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            background = rounded(intArrayOf(Color.rgb(20, 34, 55), Color.rgb(15, 27, 46)), dp(20))
+            elevation = dp(7).toFloat()
         }
         input = EditText(this).apply {
-            hint = "Message Lucky AI…"; textSize = 15f; setSingleLine(true)
-            setTextColor(Color.WHITE); setHintTextColor(muted)
-            setPadding(dp(14), dp(10), dp(10), dp(10))
-            setBackgroundColor(card)
+            hint = "Ask Lucky AI anything…"; textSize = 15f; setSingleLine(true)
+            setTextColor(Color.WHITE); setHintTextColor(Color.rgb(125, 149, 177))
+            setPadding(dp(13), dp(9), dp(8), dp(9))
+            background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND) { sendMessage(); true } else false
+            }
         }
-        composer.addView(input, LinearLayout.LayoutParams(0, dp(52), 1f))
-        composer.addView(actionButton("MIC") { startVoiceInput() }, LinearLayout.LayoutParams(dp(66), dp(52)))
-        sendButton = actionButton("SEND") { sendMessage() }
-        composer.addView(sendButton, LinearLayout.LayoutParams(dp(76), dp(52)))
-        root.addView(composer, match())
+        composer.addView(input, LinearLayout.LayoutParams(0, dp(50), 1f))
+        composer.addView(actionButton("🎙") { startVoiceInput() }, LinearLayout.LayoutParams(dp(52), dp(48)))
+        sendButton = actionButton("➤") { sendMessage() }.apply {
+            textSize = 18f
+            background = rounded(intArrayOf(Color.rgb(0, 177, 211), Color.rgb(42, 119, 230)), dp(15))
+        }
+        composer.addView(sendButton, LinearLayout.LayoutParams(dp(54), dp(48)).apply { leftMargin = dp(5) })
+        root.addView(composer, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         setContentView(root)
     }
 
+    private fun rounded(colors: IntArray, radius: Int): GradientDrawable =
+        GradientDrawable(GradientDrawable.Orientation.TL_BR, colors).apply { cornerRadius = radius.toFloat() }
+
     private fun actionButton(label: String, action: () -> Unit) = Button(this).apply {
-        text = label; textSize = 10f; isAllCaps = false
-        setTextColor(Color.WHITE); setBackgroundColor(Color.rgb(34, 57, 83))
-        setPadding(dp(4), 0, dp(4), 0); setOnClickListener { action() }
+        text = label; textSize = 9.5f; isAllCaps = false
+        setTextColor(Color.rgb(220, 235, 250))
+        background = rounded(intArrayOf(Color.rgb(29, 48, 73), Color.rgb(20, 36, 58)), dp(12))
+        minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
+        setPadding(dp(2), 0, dp(2), 0); stateListAnimator = null
+        setOnClickListener { action() }
     }
-    private fun weight() = LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(3), 0, dp(3), 0) }
+    private fun weight() = LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
     private fun match() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -138,14 +170,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun addMessage(who: String, body: String, fromUser: Boolean) {
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = if (fromUser) Gravity.END else Gravity.START
-            setPadding(0, 0, 0, dp(10))
+            setPadding(0, 0, 0, dp(11))
         }
         val bubble = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(11), dp(14), dp(11))
-            setBackgroundColor(if (fromUser) Color.rgb(24, 65, 92) else card)
+            orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(13), dp(16), dp(13))
+            background = rounded(if (fromUser) intArrayOf(Color.rgb(16, 104, 139), Color.rgb(22, 65, 105)) else intArrayOf(Color.rgb(24, 39, 62), Color.rgb(17, 29, 49)), dp(18))
+            elevation = dp(2).toFloat()
         }
         bubble.addView(TextView(this).apply {
-            text = who; textSize = 10f; letterSpacing = .08f
+            text = if (fromUser) "YOU  ·  MESSAGE" else "✦  $who"; textSize = 10f; letterSpacing = .08f
             setTextColor(if (fromUser) accent else muted); typeface = Typeface.DEFAULT_BOLD
         })
         bubble.addView(TextView(this).apply {
