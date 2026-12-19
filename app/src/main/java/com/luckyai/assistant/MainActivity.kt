@@ -475,11 +475,31 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 toast("Gemini preset selected. Paste your Google AI Studio API key below, then SAVE.")
             }
         }
+        val openAiPreset = TextView(this).apply {
+            text = "USE OPENAI"
+            textSize = 13f; setTextColor(accent); setPadding(0, dp(8), 0, dp(8))
+            setOnClickListener {
+                endpoint.setText("https://api.openai.com/v1/chat/completions")
+                model.setText("gpt-4o-mini")
+                toast("OpenAI preset selected. Paste your OpenAI API key, then SAVE.")
+            }
+        }
+        val claudePreset = TextView(this).apply {
+            text = "USE CLAUDE (ANTHROPIC)"
+            textSize = 13f; setTextColor(accent); setPadding(0, dp(8), 0, dp(8))
+            setOnClickListener {
+                endpoint.setText("https://api.anthropic.com/v1/messages")
+                model.setText("claude-sonnet-4-5")
+                toast("Claude preset selected. Paste your Anthropic API key, then SAVE.")
+            }
+        }
         val secondaryEndpoint = field("Fallback HTTPS API endpoint (optional)", prefs.getString("secondary_endpoint", "").orEmpty())
         val secondaryModel = field("Fallback model ID (optional)", prefs.getString("secondary_model", "").orEmpty())
         val secondaryKey = field("Fallback provider API key (optional)", readSecondaryApiKey(), true)
         box.addView(TextView(this).apply { text = "PRIMARY AI PROVIDER"; setTextColor(accent); textSize = 12f })
         box.addView(geminiPreset)
+        box.addView(openAiPreset)
+        box.addView(claudePreset)
         box.addView(endpoint); box.addView(model); box.addView(key)
         box.addView(TextView(this).apply { text = "AUTOMATIC FALLBACK PROVIDER"; setTextColor(accent); textSize = 12f; setPadding(0, dp(12), 0, 0) })
         box.addView(secondaryEndpoint); box.addView(secondaryModel); box.addView(secondaryKey)
